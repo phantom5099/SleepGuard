@@ -1,0 +1,26 @@
+package com.sleepguard.monitor
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import com.sleepguard.data.ConfigRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+
+class BootReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
+        val pendingResult = goAsync()
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val cfg = ConfigRepository(context.applicationContext).getCurrentConfig()
+                if (cfg.isEnabled) {
+                    GuardForegroundService.startService(context.applicationContext)
+                }
+            } finally {
+                pendingResult.finish()
+            }
+        }
+    }
+}
