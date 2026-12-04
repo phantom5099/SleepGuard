@@ -36,7 +36,7 @@ class ConfigRepository(private val context: Context) {
             lockEndMinute = prefs[Keys.LOCK_END] ?: (9 * 60),
             targetPackages = prefs[Keys.TARGET_PACKAGES] ?: emptySet(),
             cooldownResetMinutes = prefs[Keys.COOLDOWN_RESET_MINUTES] ?: 5,
-            maxPopupCount = prefs[Keys.MAX_POPUP_COUNT] ?: 6
+            maxPopupCount = prefs[Keys.MAX_POPUP_COUNT] ?: 8
         )
     }
 

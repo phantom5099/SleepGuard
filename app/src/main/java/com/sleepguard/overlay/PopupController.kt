@@ -2,6 +2,8 @@ package com.sleepguard.overlay
 
 import android.content.Context
 import android.graphics.PixelFormat
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
@@ -11,8 +13,7 @@ import kotlinx.coroutines.withContext
 import kotlin.random.Random
 
 /**
- * 统一管理 WindowManager 悬浮弹窗的添加、数量上限控制与安全清除。
- * 所有 UI 操作均切回主线程执行，保证息屏/切换应用时可毫秒级彻底清空。
+ * 统一管理全屏拦截遮罩 + 分裂干扰小窗的生命周期、数量上限与瞬间清除。
  */
 class PopupController(private val context: Context) {
 
@@ -38,11 +39,6 @@ class PopupController(private val context: Context) {
     ) = withContext(Dispatchers.Main.immediate) {
         if (!PermissionUtil.hasOverlayPermission(context)) return@withContext
         if (mainPopupView != null) return@withContext
-        if (activeViews.size >= maxPopupCount) return@withContext
-
-        val dm = context.resources.displayMetrics
-        val widthRatio = if (level >= 4) 0.88f else 0.82f
-        val popupWidth = (dm.widthPixels * widthRatio).toInt()
 
         lateinit var viewRef: View
         viewRef = AdPopupViewFactory.createMainPopup(
@@ -51,8 +47,8 @@ class PopupController(private val context: Context) {
             dismissCount = dismissCount,
             isPreviewMode = isPreviewMode,
             onRealDismiss = {
-                removeViewSafely(viewRef)
-                if (mainPopupView === viewRef) mainPopupView = null
+                // 真实通过本轮关卡通关时，移除主拦截层（若此前分裂出小窗也保留压迫感或一并交给用户清理）
+                clearAllInternal()
                 onRealDismiss()
             },
             onFakeCloseTriggered = {
@@ -64,20 +60,16 @@ class PopupController(private val context: Context) {
             }
         )
 
+        // 全屏拦截遮罩（吃掉底层点击，无法边看视频边忽略弹窗；仍保留系统手势与电源键）
         val params = WindowManager.LayoutParams(
-            popupWidth,
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.CENTER
-            // Lv.2~Lv.3 略微随机偏移位置，模拟流氓弹窗乱飘感
-            if (level in 2..3) {
-                x = Random.nextInt(-dm.widthPixels / 14, dm.widthPixels / 14 + 1)
-                y = Random.nextInt(-dm.heightPixels / 8, dm.heightPixels / 8 + 1)
-            }
         }
 
         val added = runCatching {
@@ -88,6 +80,17 @@ class PopupController(private val context: Context) {
         if (added) {
             activeViews.add(viewRef)
             mainPopupView = viewRef
+
+            // Lv.2 及以上自动叠加伴随干扰广告小窗，拉满视觉压迫感
+            val autoDecoys = when (level) {
+                2 -> 2
+                3 -> 2
+                4 -> 3
+                else -> 0
+            }
+            repeat(autoDecoys) {
+                spawnDecoyPopupInternal(maxPopupCount)
+            }
         }
     }
 
@@ -100,6 +103,14 @@ class PopupController(private val context: Context) {
             removeViewSafely(self)
         }
 
+        // 优先放在屏幕上下边缘区域，避免挡住主弹窗里的数字键盘，但牢牢占满视野
+        val putOnTop = Random.nextBoolean()
+        val yPos = if (putOnTop) {
+            Random.nextInt((dm.heightPixels * 0.06f).toInt(), (dm.heightPixels * 0.16f).toInt())
+        } else {
+            Random.nextInt((dm.heightPixels * 0.80f).toInt(), (dm.heightPixels * 0.90f).toInt())
+        }
+
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -109,8 +120,8 @@ class PopupController(private val context: Context) {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = Random.nextInt((dm.widthPixels * 0.08f).toInt(), (dm.widthPixels * 0.55f).toInt())
-            y = Random.nextInt((dm.heightPixels * 0.12f).toInt(), (dm.heightPixels * 0.78f).toInt())
+            x = Random.nextInt((dm.widthPixels * 0.05f).toInt(), (dm.widthPixels * 0.42f).toInt())
+            y = yPos
         }
 
         val added = runCatching {
@@ -128,7 +139,7 @@ class PopupController(private val context: Context) {
     }
 
     fun clearAllAsync() {
-        android.os.Handler(android.os.Looper.getMainLooper()).post {
+        Handler(Looper.getMainLooper()).post {
             clearAllInternal()
         }
     }

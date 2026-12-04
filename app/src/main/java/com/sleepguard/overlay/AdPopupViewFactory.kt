@@ -6,8 +6,12 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
@@ -21,24 +25,26 @@ import android.widget.TextView
 import kotlin.random.Random
 
 /**
- * 仿网页流氓广告风格弹窗构建器（纯原生 View，轻量不占内存，不抢焦点）。
+ * 强力“仿网页流氓广告”全屏拦截弹窗构建器：
+ * - 外层全屏深色半透明遮罩（MATCH_PARENT）吃掉所有底层点击，无法绕过弹窗继续刷视频；
+ * - 仍保持 FLAG_NOT_FOCUSABLE，系统 Home 手势、息屏电源键与来电接听不受任何阻碍；
+ * - Lv.1 → Lv.4 递增阻力：假按钮分裂 + 极小角落倒计时 + 5 次瞬移逃跑 + 连续算术 + 算术解锁并长按 10 秒。
  */
 object AdPopupViewFactory {
 
     private val lateNightQuotes = listOf(
-        "已经很晚了，明天起来你会后悔现在的决定。",
-        "再刷一条？你 20 分钟前也是这么说的。",
-        "放下手机息屏，这个弹窗就会立刻消失。",
-        "熬夜赚不到任何东西，只会消耗明天的精力。",
-        "你的头发、黑眼圈和明早的闹钟都在看着你。",
-        "真正重要的事不会在凌晨娱乐软件里发生。"
+        "已经深夜了，再刷下去明天一整天都会头昏脑胀。",
+        "“再看最后一条”——你半小时前也是这么骗自己的。",
+        "别跟弹窗较劲了，按一下电源键息屏，所有弹窗瞬间消失。",
+        "深夜的多巴胺都是高利贷，明天早上加倍连本带利还。",
+        "你的头发、眼睛和明天的状态都在求你现在睡觉。"
     )
 
     private val fakeClickTaunts = listOf(
-        "哈哈！那是假关闭按钮 😜 真正的藏在角落里~",
-        "点错啦！越急着关，广告越多哦，不如直接息屏睡觉？",
-        "又上当了！这是经典网页广告套路，去睡觉吧！",
-        "假按钮 +1 弹窗！按电源键息屏即可瞬间清净。"
+        "上当啦！那是假关闭按钮 😜 已额外投放 1 条干扰广告！",
+        "点错咯！经典网页广告套路——真按钮小到你得仔细找！",
+        "越急着关，广告越多！不如直接息屏睡觉？",
+        "哈哈又点假 × 了！+1 牛皮癣弹窗，息屏即可一键解脱。"
     )
 
     fun createMainPopup(
@@ -54,19 +60,39 @@ object AdPopupViewFactory {
         val density = context.resources.displayMetrics.density
         fun dp(v: Int): Int = (v * density).toInt()
 
-        val root = FrameLayout(context).apply {
+        // 全屏深色遮罩：等级越高越不透明，彻底遮挡娱乐界面且拦截所有点击
+        val backdropColor = when (level) {
+            1 -> Color.parseColor("#CC070A14") // 80%
+            2 -> Color.parseColor("#DB070A14") // 86%
+            3 -> Color.parseColor("#EB060810") // 92%
+            else -> Color.parseColor("#F504050B") // 96% 近乎全黑
+        }
+
+        val backdrop = FrameLayout(context).apply {
+            setBackgroundColor(backdropColor)
+            isClickable = true
+            isFocusable = false
+        }
+
+        val card = FrameLayout(context).apply {
             background = roundedBg(
-                fillColor = Color.parseColor("#F2141829"),
+                fillColor = Color.parseColor("#FA13182B"),
                 strokeColor = when (level) {
-                    1 -> Color.parseColor("#FF64748B")
-                    2 -> Color.parseColor("#FFF59E0B")
-                    3 -> Color.parseColor("#FFF97316")
-                    else -> Color.parseColor("#FFEF4444")
+                    1 -> Color.parseColor("#FFF59E0B")
+                    2 -> Color.parseColor("#FFF97316")
+                    3 -> Color.parseColor("#FFEF4444")
+                    else -> Color.parseColor("#FFDC2626")
                 },
                 strokePx = dp(2),
                 radiusPx = dp(18).toFloat()
             )
-            setPadding(dp(18), dp(14), dp(18), dp(16))
+            setPadding(dp(18), dp(16), dp(18), dp(16))
+            layoutParams = FrameLayout.LayoutParams(
+                (context.resources.displayMetrics.widthPixels * if (level >= 4) 0.90f else 0.86f).toInt(),
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER
+            )
+            isClickable = true
         }
 
         val content = LinearLayout(context).apply {
@@ -76,9 +102,10 @@ object AdPopupViewFactory {
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
         }
-        root.addView(content)
+        card.addView(content)
+        backdrop.addView(card)
 
-        // 顶部标签栏：仿广告标识 + 难度等级
+        // 顶部广告标识栏 + 极逼真的右上角假 × 按钮（Lv.1 & Lv.2）
         val topBar = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -89,43 +116,38 @@ object AdPopupViewFactory {
         }
 
         val adBadge = TextView(context).apply {
-            text = if (isPreviewMode) "广告 · 预览模式 · Lv.$level" else "广告 · 睡眠强制提醒 · Lv.$level"
-            setTextColor(Color.parseColor("#FFE2E8F0"))
+            text = if (isPreviewMode) "广告 · 预览模式 · Lv.$level" else "广告 · 强制休息拦截 · Lv.$level"
+            setTextColor(Color.parseColor("#FFFDE68A"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            background = roundedBg(Color.parseColor("#33FFFFFF"), Color.TRANSPARENT, 0, dp(6).toFloat())
+            background = roundedBg(Color.parseColor("#33F59E0B"), Color.TRANSPARENT, 0, dp(6).toFloat())
             setPadding(dp(8), dp(3), dp(8), dp(3))
         }
         topBar.addView(adBadge)
 
-        val spacer = View(context).apply {
-            layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
-        }
-        topBar.addView(spacer)
+        topBar.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
 
         val attemptBadge = TextView(context).apply {
-            text = "已挣扎 ${dismissCount} 次"
+            text = "已强行关闭 $dismissCount 次"
             setTextColor(Color.parseColor("#94A3B8"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setPadding(0, 0, dp(8), 0)
         }
         topBar.addView(attemptBadge)
-        content.addView(topBar)
 
-        // 主标题
+        // 主标题 & 副标题先声明，方便假按钮回调修改文案
         val titleView = TextView(context).apply {
             text = when (level) {
-                1 -> "🌙 该休息了，别再熬夜啦"
-                2 -> "⚠️ 还不睡？启动防沉迷干扰"
-                3 -> "🔥 深夜警报：关闭按钮开始逃跑"
-                else -> "🛑 极度熬夜警告：请立即放下手机"
+                1 -> "🌙 凌晨已到！强制休息拦截"
+                2 -> "⚠️ 警告：你还在熬夜！升级干扰"
+                3 -> "🔥 深度熬夜警报：必须通过清醒测试"
+                else -> "🛑 终极劝退：请立刻放下手机睡觉"
             }
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, if (level >= 4) 20f else 18f)
             typeface = Typeface.DEFAULT_BOLD
-            setPadding(0, dp(14), 0, dp(6))
+            setPadding(0, dp(12), 0, dp(6))
         }
-        content.addView(titleView)
 
-        // 动态副标题（点假按钮或逃逸时会变化）
         val subtitleView = TextView(context).apply {
             text = lateNightQuotes.random()
             setTextColor(Color.parseColor("#CBD5E1"))
@@ -133,40 +155,85 @@ object AdPopupViewFactory {
             setLineSpacing(dp(3).toFloat(), 1f)
             setPadding(0, 0, 0, dp(14))
         }
+
+        // 点击遮罩空白处想绕过弹窗时：抖动卡片 + 震动 + 提醒
+        backdrop.setOnClickListener {
+            vibrateShort(context, 45L)
+            shake(card)
+            subtitleView.text = "别想绕过弹窗继续刷手机！按电源键息屏或切回桌面即可立刻消除。"
+        }
+
+        // 右上角经典逼真假 × 按钮（点它反而震动 + 嘲讽 + 分裂小窗）
+        if (level <= 2) {
+            val fakeCornerX = TextView(context).apply {
+                text = "×"
+                setTextColor(Color.parseColor("#E2E8F0"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                gravity = Gravity.CENTER
+                background = roundedBg(Color.parseColor("#33FFFFFF"), Color.parseColor("#55FFFFFF"), dp(1), dp(14).toFloat())
+                layoutParams = LinearLayout.LayoutParams(dp(26), dp(26))
+                setOnClickListener {
+                    vibrateShort(context, 80L)
+                    shake(card)
+                    subtitleView.text = fakeClickTaunts.random()
+                    onFakeCloseTriggered()
+                }
+            }
+            topBar.addView(fakeCornerX)
+        }
+
+        content.addView(topBar)
+        content.addView(titleView)
         content.addView(subtitleView)
 
-        // 分级交互区域
         when (level) {
-            1 -> buildLevel1Controls(context, content, handler, ::dp, onRealDismiss)
-            2 -> buildLevel2Controls(
+            1 -> buildLevel1Controls(
                 context = context,
-                root = root,
+                card = card,
+                content = content,
+                subtitleView = subtitleView,
+                handler = handler,
+                dp = ::dp,
+                onRealDismiss = onRealDismiss,
+                onFakeClick = {
+                    vibrateShort(context, 80L)
+                    onFakeCloseTriggered()
+                }
+            )
+            2 -> buildLevel2EvadeControls(
+                context = context,
+                card = card,
                 content = content,
                 subtitleView = subtitleView,
                 dp = ::dp,
                 onRealDismiss = onRealDismiss,
-                onFakeClick = onFakeCloseTriggered
+                onFakeClick = {
+                    vibrateShort(context, 80L)
+                    onFakeCloseTriggered()
+                }
             )
-            3 -> buildLevel3Controls(
+            3 -> buildLevel3MultiMathControls(
                 context = context,
+                card = card,
                 content = content,
                 subtitleView = subtitleView,
+                requiredStreak = 2,
                 dp = ::dp,
                 onRealDismiss = onRealDismiss
             )
-            else -> {
-                val useMath = (dismissCount % 2 == 1)
-                if (useMath) {
-                    buildLevel4MathControls(context, content, subtitleView, ::dp, onRealDismiss)
-                } else {
-                    buildLevel4HoldControls(context, content, subtitleView, handler, ::dp, onRealDismiss)
-                }
-            }
+            else -> buildLevel4UltimateControls(
+                context = context,
+                card = card,
+                content = content,
+                subtitleView = subtitleView,
+                handler = handler,
+                dp = ::dp,
+                onRealDismiss = onRealDismiss
+            )
         }
 
-        // 底部安全提示
         val footerHint = TextView(context).apply {
-            text = "💡 息屏或切回桌面/聊天应用，弹窗将立即全部清除"
+            text = "🛡️ 安全保障：按电源键息屏、回桌面或接听电话/微信聊天，弹窗将瞬间全清"
             setTextColor(Color.parseColor("#64748B"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             gravity = Gravity.CENTER
@@ -176,28 +243,30 @@ object AdPopupViewFactory {
 
         if (isPreviewMode) {
             val exitPreviewBtn = TextView(context).apply {
-                text = "退出白天预览模式"
+                text = "[ 退出白天预览模式 ]"
                 setTextColor(Color.parseColor("#93C5FD"))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 gravity = Gravity.CENTER
-                setPadding(dp(12), dp(8), dp(12), dp(4))
+                setPadding(dp(12), dp(8), dp(12), dp(2))
                 setOnClickListener { onExitPreview() }
             }
             content.addView(exitPreviewBtn)
         }
 
-        root.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-            override fun onViewAttachedToWindow(v: View) = Unit
+        backdrop.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) {
+                vibrateShort(context, if (level >= 3) 90L else 50L)
+            }
             override fun onViewDetachedFromWindow(v: View) {
                 handler.removeCallbacksAndMessages(null)
             }
         })
 
-        return root
+        return backdrop
     }
 
     /**
-     * Lv.2 点到假按钮后额外弹出的干扰小窗（可被息屏/切应用瞬间清空）
+     * 点假按钮或 Lv.2+ 自动投放的牛皮癣小广告窗（不挡死系统手势，但极其烦人，息屏秒清）
      */
     fun createDecoyMiniPopup(
         context: Context,
@@ -210,34 +279,37 @@ object AdPopupViewFactory {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = roundedBg(
-                fillColor = Color.parseColor("#EB1E293B"),
+                fillColor = Color.parseColor("#F51E1B4B"),
                 strokeColor = Color.parseColor("#FFF59E0B"),
-                strokePx = dp(1),
+                strokePx = dp(2),
                 radiusPx = dp(12).toFloat()
             )
-            setPadding(dp(12), dp(8), dp(10), dp(8))
+            setPadding(dp(12), dp(10), dp(10), dp(10))
         }
 
         val label = TextView(context).apply {
             text = listOf(
-                "😴 快去睡觉！",
-                "⏰ 已经凌晨啦！",
-                "🛌 放下手机吧",
-                "👀 还在点假按钮？"
+                "😴 别刷了，立刻睡觉！",
+                "⏰ 已经凌晨了还在玩手机？",
+                "🛌 息屏即可清除全部广告",
+                "👀 假关闭触发：广告 +1",
+                "🚫 停止报复性熬夜！"
             ).random()
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = Typeface.DEFAULT_BOLD
             setPadding(0, 0, dp(10), 0)
         }
         card.addView(label)
 
+        // 小窗的关闭按钮也做成超小热区
         val tinyClose = TextView(context).apply {
             text = "×"
             setTextColor(Color.parseColor("#94A3B8"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
             gravity = Gravity.CENTER
-            background = roundedBg(Color.parseColor("#26FFFFFF"), Color.TRANSPARENT, 0, dp(9).toFloat())
-            layoutParams = LinearLayout.LayoutParams(dp(20), dp(20))
+            background = roundedBg(Color.parseColor("#26FFFFFF"), Color.TRANSPARENT, 0, dp(8).toFloat())
+            layoutParams = LinearLayout.LayoutParams(dp(18), dp(18))
             setOnClickListener { onDismissSelf(card) }
         }
         card.addView(tinyClose)
@@ -245,41 +317,66 @@ object AdPopupViewFactory {
         return card
     }
 
-    // Lv.1：3 秒倒计时 + 偏小的关闭按钮
+    // Lv.1：醒目假大按钮 + 右上角假 × + 角落超小浅灰 5 秒倒计时真关闭按钮
     private fun buildLevel1Controls(
         context: Context,
+        card: View,
         content: LinearLayout,
+        subtitleView: TextView,
         handler: Handler,
         dp: (Int) -> Int,
-        onRealDismiss: () -> Unit
+        onRealDismiss: () -> Unit,
+        onFakeClick: () -> Unit
     ) {
-        val row = LinearLayout(context).apply {
+        val fakeBigBtn = TextView(context).apply {
+            text = "× 立即关闭提醒，继续玩手机"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            background = roundedBg(Color.parseColor("#FFDC2626"), Color.TRANSPARENT, 0, dp(10).toFloat())
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+            setOnClickListener {
+                shake(card)
+                subtitleView.text = fakeClickTaunts.random()
+                onFakeClick()
+            }
+        }
+        content.addView(fakeBigBtn)
+
+        // 真正可用的极小浅灰按钮（随机放左下或右下 + 5 秒倒计时）
+        val realRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            gravity = if (Random.nextBoolean()) Gravity.START else Gravity.END
+            setPadding(0, dp(14), 0, 0)
         }
 
-        var secondsLeft = 3
-        val closeBtn = TextView(context).apply {
-            text = "${secondsLeft}s 后可关闭"
-            setTextColor(Color.parseColor("#94A3B8"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            background = roundedBg(Color.parseColor("#22FFFFFF"), Color.parseColor("#4494A3B8"), dp(1), dp(8).toFloat())
-            setPadding(dp(8), dp(4), dp(8), dp(4))
+        var secondsLeft = 5
+        val realTinyBtn = TextView(context).apply {
+            text = "${secondsLeft}s"
+            setTextColor(Color.parseColor("#475569"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+            background = roundedBg(Color.parseColor("#12FFFFFF"), Color.parseColor("#2264748B"), dp(1), dp(4).toFloat())
+            setPadding(dp(6), dp(2), dp(6), dp(2))
             isEnabled = false
             setOnClickListener { onRealDismiss() }
         }
-        row.addView(closeBtn)
-        content.addView(row)
+        realRow.addView(realTinyBtn)
+        content.addView(realRow)
 
         val tick = object : Runnable {
             override fun run() {
                 secondsLeft--
                 if (secondsLeft <= 0) {
-                    closeBtn.text = "× 关闭"
-                    closeBtn.setTextColor(Color.parseColor("#CBD5E1"))
-                    closeBtn.isEnabled = true
+                    realTinyBtn.text = "跳过 ×"
+                    realTinyBtn.setTextColor(Color.parseColor("#64748B"))
+                    realTinyBtn.isEnabled = true
                 } else {
-                    closeBtn.text = "${secondsLeft}s 后可关闭"
+                    realTinyBtn.text = "${secondsLeft}s"
                     handler.postDelayed(this, 1000L)
                 }
             }
@@ -287,97 +384,64 @@ object AdPopupViewFactory {
         handler.postDelayed(tick, 1000L)
     }
 
-    // Lv.2：真假按钮混排，醒目的都是假的，角落浅灰色小字才是真的
-    private fun buildLevel2Controls(
+    // Lv.2：假按钮陷阱 + 真实关闭按钮在画布内瞬移逃跑 5 次且越变越小
+    private fun buildLevel2EvadeControls(
         context: Context,
-        root: View,
+        card: View,
         content: LinearLayout,
         subtitleView: TextView,
         dp: (Int) -> Int,
         onRealDismiss: () -> Unit,
         onFakeClick: () -> Unit
     ) {
-        val fakeRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
+        val fakeBanner = TextView(context).apply {
+            text = "点此直接跳过本次休息提醒"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
+            background = roundedBg(Color.parseColor("#FFB91C1C"), Color.TRANSPARENT, 0, dp(8).toFloat())
+            setPadding(dp(12), dp(10), dp(12), dp(10))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            )
-        }
-
-        fun makeFakeButton(label: String): TextView = TextView(context).apply {
-            text = label
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            background = roundedBg(Color.parseColor("#FFDC2626"), Color.TRANSPARENT, 0, dp(10).toFloat())
-            setPadding(dp(14), dp(10), dp(14), dp(10))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = dp(8)
-            }
+            ).apply { bottomMargin = dp(10) }
             setOnClickListener {
-                shake(root)
+                shake(card)
                 subtitleView.text = fakeClickTaunts.random()
                 onFakeClick()
             }
         }
+        content.addView(fakeBanner)
 
-        fakeRow.addView(makeFakeButton("× 立即关闭"))
-        fakeRow.addView(makeFakeButton("跳过提醒"))
-        content.addView(fakeRow)
-
-        // 真正可用的隐蔽小关闭按钮（随机放在左下或右下）
-        val realRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = if (Random.nextBoolean()) Gravity.START else Gravity.END
-            setPadding(0, dp(14), 0, 0)
-        }
-        val realTinyClose = TextView(context).apply {
-            text = "真·跳过 ×"
-            setTextColor(Color.parseColor("#64748B"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
-            background = roundedBg(Color.parseColor("#18FFFFFF"), Color.parseColor("#3364748B"), dp(1), dp(6).toFloat())
-            setPadding(dp(6), dp(3), dp(6), dp(3))
-            setOnClickListener { onRealDismiss() }
-        }
-        realRow.addView(realTinyClose)
-        content.addView(realRow)
-    }
-
-    // Lv.3：关闭按钮点击后在画布内随机瞬移 3 次且越来越小
-    private fun buildLevel3Controls(
-        context: Context,
-        content: LinearLayout,
-        subtitleView: TextView,
-        dp: (Int) -> Int,
-        onRealDismiss: () -> Unit
-    ) {
-        val arenaHeight = dp(130)
         val arena = FrameLayout(context).apply {
-            background = roundedBg(Color.parseColor("#14FFFFFF"), Color.parseColor("#33F97316"), dp(1), dp(12).toFloat())
+            background = roundedBg(Color.parseColor("#18FFFFFF"), Color.parseColor("#44F97316"), dp(1), dp(12).toFloat())
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                arenaHeight
+                dp(155)
             )
+            // 点歪了（点到空白区域）也触发轻微惩罚提示
+            setOnClickListener {
+                vibrateShort(context, 40L)
+                subtitleView.text = "没点中！按钮太小了？那就别点了，赶紧息屏睡觉吧！"
+            }
         }
 
-        var remainingJumps = 3
+        var remainingJumps = 5
         val evadingBtn = TextView(context).apply {
-            text = "× 关我 ($remainingJumps)"
+            text = "× 追我 ($remainingJumps)"
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             gravity = Gravity.CENTER
-            background = roundedBg(Color.parseColor("#FFEA580C"), Color.TRANSPARENT, 0, dp(14).toFloat())
-            setPadding(dp(10), dp(6), dp(10), dp(6))
+            background = roundedBg(Color.parseColor("#FFEA580C"), Color.TRANSPARENT, 0, dp(12).toFloat())
+            setPadding(dp(8), dp(5), dp(8), dp(5))
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP or Gravity.START
             ).apply {
-                leftMargin = dp(16)
-                topMargin = dp(16)
+                leftMargin = dp(18)
+                topMargin = dp(18)
             }
         }
 
@@ -386,23 +450,27 @@ object AdPopupViewFactory {
                 onRealDismiss()
                 return@setOnClickListener
             }
+            vibrateShort(context, 35L)
             remainingJumps--
-            val maxX = (arena.width - btn.width - dp(12)).coerceAtLeast(dp(12))
-            val maxY = (arena.height - btn.height - dp(12)).coerceAtLeast(dp(12))
+            val maxX = (arena.width - btn.width - dp(10)).coerceAtLeast(dp(10))
+            val maxY = (arena.height - btn.height - dp(10)).coerceAtLeast(dp(10))
             val lp = btn.layoutParams as FrameLayout.LayoutParams
-            lp.leftMargin = Random.nextInt(dp(8), maxX + 1)
-            lp.topMargin = Random.nextInt(dp(8), maxY + 1)
+            lp.leftMargin = Random.nextInt(dp(6), maxX + 1)
+            lp.topMargin = Random.nextInt(dp(6), maxY + 1)
             btn.layoutParams = lp
 
-            val nextSizeSp = (12f - (3 - remainingJumps) * 1.1f).coerceAtLeast(9f)
-            (btn as TextView).setTextSize(TypedValue.COMPLEX_UNIT_SP, nextSizeSp)
+            val shrinkSp = (11.5f - (5 - remainingJumps) * 0.7f).coerceAtLeast(8.5f)
+            (btn as TextView).setTextSize(TypedValue.COMPLEX_UNIT_SP, shrinkSp)
+            val padH = (8 - (5 - remainingJumps)).coerceAtLeast(4)
+            val padV = (5 - (5 - remainingJumps) / 2).coerceAtLeast(2)
+            btn.setPadding(dp(padH), dp(padV), dp(padH), dp(padV))
 
             if (remainingJumps == 0) {
                 btn.text = "× 最后一下"
-                subtitleView.text = "追上了！再点一次就放过你（5 秒后还会回来哦）"
+                subtitleView.text = "追到了！再点一下就能临时关闭（3 秒后马上回来！）"
             } else {
                 btn.text = "× 跑了 ($remainingJumps)"
-                subtitleView.text = "差一点！再追点 $remainingJumps 次才能关，不如直接去睡？"
+                subtitleView.text = "按钮缩水逃跑！还差 $remainingJumps 次，真的不睡吗？"
             }
         }
 
@@ -410,118 +478,222 @@ object AdPopupViewFactory {
         content.addView(arena)
     }
 
-    // Lv.4 模式 A：长按 5 秒“我选择继续熬夜”，中途松手归零
-    @SuppressLint("ClickableViewAccessibility")
-    private fun buildLevel4HoldControls(
+    // Lv.3：连续答对 N 道两位数加减题，错 1 次立刻清零重来
+    private fun buildLevel3MultiMathControls(
         context: Context,
+        card: View,
+        content: LinearLayout,
+        subtitleView: TextView,
+        requiredStreak: Int,
+        dp: (Int) -> Int,
+        onRealDismiss: () -> Unit
+    ) {
+        var solved = 0
+        var a = 0
+        var b = 0
+        var isAdd = true
+        var expected = 0
+        var input = ""
+
+        val progressView = TextView(context).apply {
+            setTextColor(Color.parseColor("#FFFCA5A5"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            gravity = Gravity.CENTER
+        }
+        val equationView = TextView(context).apply {
+            setTextColor(Color.parseColor("#FFFDE047"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setPadding(0, dp(4), 0, dp(10))
+        }
+
+        fun generateQuestion() {
+            isAdd = Random.nextBoolean()
+            if (isAdd) {
+                a = Random.nextInt(27, 94)
+                b = Random.nextInt(19, 88)
+                expected = a + b
+            } else {
+                a = Random.nextInt(55, 99)
+                b = Random.nextInt(17, a - 12)
+                expected = a - b
+            }
+            input = ""
+        }
+
+        fun refreshUI(errMsg: String? = null) {
+            val op = if (isAdd) "+" else "-"
+            progressView.text = "连续答对进度：$solved / $requiredStreak（答错 1 题清零重来）"
+            equationView.text = if (errMsg != null) {
+                "$a $op $b = ?  [$errMsg]"
+            } else {
+                "$a $op $b = ${input.ifEmpty { "?" }}"
+            }
+        }
+
+        subtitleView.text = "清醒度核验：连续算对 $requiredStreak 道题才给临时关闭 2.5 秒！"
+        generateQuestion()
+        refreshUI()
+        content.addView(progressView)
+        content.addView(equationView)
+
+        content.addView(
+            buildNumericKeypad(context, dp) { key ->
+                when (key) {
+                    "⌫" -> {
+                        if (input.isNotEmpty()) input = input.dropLast(1)
+                        refreshUI()
+                    }
+                    "确认" -> {
+                        if (input.toIntOrNull() == expected) {
+                            solved++
+                            if (solved >= requiredStreak) {
+                                onRealDismiss()
+                            } else {
+                                vibrateShort(context, 40L)
+                                generateQuestion()
+                                refreshUI()
+                            }
+                        } else {
+                            solved = 0
+                            vibrateShort(context, 120L)
+                            shake(card)
+                            generateQuestion()
+                            refreshUI("错了! 已清零")
+                        }
+                    }
+                    else -> {
+                        if (input.length < 4) {
+                            input += key
+                            refreshUI()
+                        }
+                    }
+                }
+            }
+        )
+    }
+
+    // Lv.4 终极劝退：第 1 关算术解锁 + 第 2 关连续按住 10 秒清醒宣誓（松手即归零）
+    @SuppressLint("ClickableViewAccessibility")
+    private fun buildLevel4UltimateControls(
+        context: Context,
+        card: View,
         content: LinearLayout,
         subtitleView: TextView,
         handler: Handler,
         dp: (Int) -> Int,
         onRealDismiss: () -> Unit
     ) {
-        subtitleView.text = "高强度防熬夜模式：必须连续按住下方按钮满 5 秒才能临时关闭，松手即重置！"
+        subtitleView.text = "终极劝退（两道关卡）：先算对题目解锁按钮，再连续按住 10 秒才放行 2 秒！"
 
-        val progressBar = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 100
-            progress = 0
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(10)
-            ).apply {
-                bottomMargin = dp(12)
-            }
-        }
-        content.addView(progressBar)
-
-        val holdBtn = TextView(context).apply {
-            text = "长按 5 秒：我承认我在伤身体并继续熬夜"
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            background = roundedBg(Color.parseColor("#FFDC2626"), Color.parseColor("#FFFCA5A5"), dp(1), dp(12).toFloat())
-            setPadding(dp(14), dp(16), dp(14), dp(16))
+        val stageContainer = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
         }
+        content.addView(stageContainer)
 
-        var isHolding = false
-        var elapsedMs = 0L
-        val targetMs = 5_000L
-        val stepMs = 50L
+        fun showStage2Hold() {
+            stageContainer.removeAllViews()
+            subtitleView.text = "第 2 关 / 共 2 关：请连续按住下方按钮满 10 秒不松手，松手进度直接清零！"
 
-        val holdTicker = object : Runnable {
-            override fun run() {
-                if (!isHolding) return
-                elapsedMs += stepMs
-                val pct = ((elapsedMs * 100) / targetMs).toInt().coerceIn(0, 100)
-                progressBar.progress = pct
-                val remainSec = ((targetMs - elapsedMs).coerceAtLeast(0L) + 999L) / 1000L
-                holdBtn.text = "请不要松手... 还需 ${remainSec} 秒 ($pct%)"
-                if (elapsedMs >= targetMs) {
-                    isHolding = false
-                    onRealDismiss()
-                } else {
-                    handler.postDelayed(this, stepMs)
+            val progressBar = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
+                max = 100
+                progress = 0
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    dp(12)
+                ).apply { bottomMargin = dp(12) }
+            }
+            stageContainer.addView(progressBar)
+
+            val holdBtn = TextView(context).apply {
+                text = "死磕长按 10 秒：我承认熬夜毁身体但我偏要玩"
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                background = roundedBg(Color.parseColor("#FFDC2626"), Color.parseColor("#FFFCA5A5"), dp(1), dp(12).toFloat())
+                setPadding(dp(14), dp(18), dp(14), dp(18))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            }
+
+            var isHolding = false
+            var elapsedMs = 0L
+            val targetMs = 10_000L
+            val stepMs = 50L
+
+            val holdTicker = object : Runnable {
+                override fun run() {
+                    if (!isHolding) return
+                    elapsedMs += stepMs
+                    val pct = ((elapsedMs * 100) / targetMs).toInt().coerceIn(0, 100)
+                    progressBar.progress = pct
+                    val remainSec = ((targetMs - elapsedMs).coerceAtLeast(0L) + 999L) / 1000L
+                    holdBtn.text = "不要松手！还剩 ${remainSec} 秒 ($pct%) · 现在息屏还来得及"
+                    if (elapsedMs >= targetMs) {
+                        isHolding = false
+                        onRealDismiss()
+                    } else {
+                        handler.postDelayed(this, stepMs)
+                    }
                 }
             }
-        }
 
-        holdBtn.setOnTouchListener { _, event ->
-            when (event.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    isHolding = true
-                    elapsedMs = 0L
-                    progressBar.progress = 0
-                    handler.removeCallbacks(holdTicker)
-                    handler.post(holdTicker)
-                    true
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    if (isHolding) {
-                        isHolding = false
+            holdBtn.setOnTouchListener { _, event ->
+                when (event.action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        isHolding = true
                         elapsedMs = 0L
                         progressBar.progress = 0
                         handler.removeCallbacks(holdTicker)
-                        holdBtn.text = "松手归零！请重新长按满 5 秒"
+                        handler.post(holdTicker)
+                        true
                     }
-                    true
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        if (isHolding) {
+                            isHolding = false
+                            elapsedMs = 0L
+                            progressBar.progress = 0
+                            handler.removeCallbacks(holdTicker)
+                            vibrateShort(context, 100L)
+                            shake(card)
+                            holdBtn.text = "松手归零！请重新连续长按满 10 秒"
+                        }
+                        true
+                    }
+                    else -> false
                 }
-                else -> false
             }
+            stageContainer.addView(holdBtn)
         }
 
-        content.addView(holdBtn)
+        // 先显示第 1 关算术题
+        buildLevel3MultiMathControls(
+            context = context,
+            card = card,
+            content = stageContainer,
+            subtitleView = subtitleView,
+            requiredStreak = 1,
+            dp = dp,
+            onRealDismiss = {
+                vibrateShort(context, 60L)
+                showStage2Hold()
+            }
+        )
     }
 
-    // Lv.4 模式 B：内置数字键盘的两位数加法验证（无需系统软键盘，零焦点冲突）
-    private fun buildLevel4MathControls(
+    private fun buildNumericKeypad(
         context: Context,
-        content: LinearLayout,
-        subtitleView: TextView,
         dp: (Int) -> Int,
-        onRealDismiss: () -> Unit
-    ) {
-        val a = Random.nextInt(23, 89)
-        val b = Random.nextInt(17, 79)
-        val expected = a + b
-        var input = ""
-
-        subtitleView.text = "清醒度验证：算出结果才能临时关闭（或者现在就息屏睡觉）"
-
-        val equationView = TextView(context).apply {
-            text = "$a + $b = ?"
-            setTextColor(Color.parseColor("#FFFDE047"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            setPadding(0, dp(4), 0, dp(10))
-        }
-        content.addView(equationView)
-
+        onKey: (String) -> Unit
+    ): GridLayout {
         val grid = GridLayout(context).apply {
             columnCount = 3
             rowCount = 4
@@ -530,15 +702,6 @@ object AdPopupViewFactory {
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
         }
-
-        fun updateDisplay(errorMsg: String? = null) {
-            equationView.text = if (errorMsg != null) {
-                "$a + $b = ?  ($errorMsg)"
-            } else {
-                "$a + $b = ${input.ifEmpty { "?" }}"
-            }
-        }
-
         val keys = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "⌫", "0", "确认")
         for (key in keys) {
             val btn = TextView(context).apply {
@@ -560,38 +723,33 @@ object AdPopupViewFactory {
                     columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
                     setMargins(dp(4), dp(4), dp(4), dp(4))
                 }
-                setOnClickListener {
-                    when (key) {
-                        "⌫" -> {
-                            if (input.isNotEmpty()) input = input.dropLast(1)
-                            updateDisplay()
-                        }
-                        "确认" -> {
-                            if (input.toIntOrNull() == expected) {
-                                onRealDismiss()
-                            } else {
-                                input = ""
-                                updateDisplay("算错了，清醒一点")
-                                shake(equationView)
-                            }
-                        }
-                        else -> {
-                            if (input.length < 4) {
-                                input += key
-                                updateDisplay()
-                            }
-                        }
-                    }
-                }
+                setOnClickListener { onKey(key) }
             }
             grid.addView(btn)
         }
-        content.addView(grid)
+        return grid
+    }
+
+    @Suppress("DEPRECATION")
+    private fun vibrateShort(context: Context, durationMs: Long) {
+        runCatching {
+            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+                vm?.defaultVibrator
+            } else {
+                context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            } ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vibrator.vibrate(VibrationEffect.createOneShot(durationMs, VibrationEffect.DEFAULT_AMPLITUDE))
+            } else {
+                vibrator.vibrate(durationMs)
+            }
+        }
     }
 
     private fun shake(target: View) {
-        ObjectAnimator.ofFloat(target, "translationX", 0f, -18f, 18f, -12f, 12f, -6f, 6f, 0f).apply {
-            duration = 320L
+        ObjectAnimator.ofFloat(target, "translationX", 0f, -22f, 22f, -16f, 16f, -8f, 8f, 0f).apply {
+            duration = 340L
             start()
         }
     }

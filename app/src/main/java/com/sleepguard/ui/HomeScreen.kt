@@ -100,15 +100,16 @@ fun HomeScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    val disableBlocked = isSettingsLocked && config.isEnabled
+                    val disableBlocked = isSettingsLocked && config.isEnabled && config.targetPackages.isNotEmpty()
+                    val canTurnOn = permissions.allCoreGranted && config.targetPackages.isNotEmpty()
                     Switch(
                         checked = config.isEnabled,
-                        enabled = !disableBlocked && permissions.allCoreGranted,
+                        enabled = if (config.isEnabled) !disableBlocked else canTurnOn,
                         onCheckedChange = onToggleGuard
                     )
                 }
 
-                if (isSettingsLocked && config.isEnabled) {
+                if (isSettingsLocked && config.isEnabled && config.targetPackages.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(10.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
@@ -131,6 +132,13 @@ fun HomeScreen(
                         text = "请先在下方授予「悬浮窗」和「使用情况访问」两项核心权限后再开启守护。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error
+                    )
+                } else if (config.targetPackages.isEmpty()) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = "请先点击底部「应用名单」勾选至少 1 个需要拦截的应用（如 Chrome / 抖音），再开启守护。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
                     )
                 }
             }

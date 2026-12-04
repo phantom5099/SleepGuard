@@ -1,12 +1,12 @@
 package com.sleepguard.overlay
 
 /**
- * “越关越难”阶梯难度状态机（纯逻辑，支持单元测试）。
+ * 强力“越关越难”阶梯难度状态机（纯逻辑，支持单元测试）。
  *
- * - Lv.1 (0~1 次关闭)：偏小关闭按钮 + 3 秒倒计时
- * - Lv.2 (2~4 次关闭)：真假关闭按钮混排，点假按钮抖动嘲讽 + 分裂小窗
- * - Lv.3 (5~7 次关闭)：关闭按钮点击逃逸瞬移 3 次且变小
- * - Lv.4 (8 次及以上)：75% 大屏遮罩 + 长按 5 秒或两位数算术验证
+ * - Lv.1 (0 次关闭)：全屏 80% 拦截遮罩 + 假关闭按钮（点假按钮震动+分裂小窗）+ 5秒倒计时角落极小跳过键
+ * - Lv.2 (1~2 次关闭)：全屏 86% 遮罩 + 伴随干扰贴片广告 + 真实关闭按钮随机瞬移缩水 5 次
+ * - Lv.3 (3~4 次关闭)：全屏 92% 遮罩 + 连续答对 2 道两位数加减题（错 1 次清零重来）
+ * - Lv.4 (5 次及以上)：全屏 96% 近黑遮罩 + 算术解锁 + 连续长按 10 秒清醒宣言（松手归零）
  */
 class EscalationManager {
 
@@ -21,9 +21,9 @@ class EscalationManager {
 
     val currentLevel: Int
         get() = when {
-            dismissCount < 2 -> 1
-            dismissCount < 5 -> 2
-            dismissCount < 8 -> 3
+            dismissCount == 0 -> 1
+            dismissCount <= 2 -> 2
+            dismissCount <= 4 -> 3
             else -> 4
         }
 
@@ -32,7 +32,7 @@ class EscalationManager {
     fun onPopupDismissed(nowMs: Long, previewMode: Boolean = false) {
         dismissCount++
         val delayMs = if (previewMode) {
-            1_500L
+            1_000L
         } else {
             reopenDelayMs(currentLevel)
         }
@@ -62,9 +62,9 @@ class EscalationManager {
     }
 
     fun reopenDelayMs(level: Int): Long = when (level) {
-        1 -> 12_000L
-        2 -> 8_000L
-        3 -> 5_000L
-        else -> 4_000L
+        1 -> 5_000L
+        2 -> 3_000L
+        3 -> 2_500L
+        else -> 2_000L
     }
 }

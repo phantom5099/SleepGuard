@@ -160,7 +160,7 @@ private fun SleepGuardApp() {
                     isSettingsLocked = isSettingsLocked,
                     minutesUntilUnlock = minutesUntilUnlock,
                     onToggleGuard = { enabled ->
-                        if (!enabled && isSettingsLocked) return@HomeScreen
+                        if (!enabled && isSettingsLocked && config.targetPackages.isNotEmpty()) return@HomeScreen
                         scope.launch {
                             repository.setEnabled(enabled)
                             if (enabled) {

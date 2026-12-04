@@ -8,5 +8,5 @@ data class GuardConfig(
     val lockEndMinute: Int = 9 * 60,           // 默认 09:00 解锁设置
     val targetPackages: Set<String> = emptySet(),
     val cooldownResetMinutes: Int = 5,         // 息屏满 5 分钟后重置弹窗难度
-    val maxPopupCount: Int = 6                 // 同屏最大弹窗上限，防止卡顿
+    val maxPopupCount: Int = 8                 // 同屏最大弹窗上限，防止卡顿
 )

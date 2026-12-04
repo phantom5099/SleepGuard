@@ -8,27 +8,32 @@ import org.junit.Test
 class EscalationManagerTest {
 
     @Test
-    fun `levels escalate from 1 to 4 as user keeps dismissing`() {
+    fun `levels escalate rapidly from 1 to 4 as user keeps dismissing`() {
         val mgr = EscalationManager()
         assertEquals(1, mgr.currentLevel)
 
+        // 关掉 1 次直接升到 Lv.2
         mgr.onPopupDismissed(1_000L)
-        assertEquals(1, mgr.currentLevel)
-
-        mgr.onPopupDismissed(20_000L)
         assertEquals(2, mgr.currentLevel)
 
-        repeat(3) { mgr.onPopupDismissed(100_000L + it * 10_000L) }
+        // 关掉 2 次仍在 Lv.2
+        mgr.onPopupDismissed(10_000L)
+        assertEquals(2, mgr.currentLevel)
+
+        // 关掉 3 次升到 Lv.3
+        mgr.onPopupDismissed(20_000L)
         assertEquals(3, mgr.currentLevel)
 
-        repeat(3) { mgr.onPopupDismissed(200_000L + it * 10_000L) }
+        // 关掉 5 次升到 Lv.4
+        mgr.onPopupDismissed(30_000L)
+        mgr.onPopupDismissed(40_000L)
         assertEquals(4, mgr.currentLevel)
     }
 
     @Test
     fun `short screen off retains difficulty while long screen off resets`() {
         val mgr = EscalationManager()
-        repeat(5) { mgr.onPopupDismissed(10_000L + it * 10_000L) }
+        repeat(3) { mgr.onPopupDismissed(10_000L + it * 10_000L) }
         assertEquals(3, mgr.currentLevel)
 
         // 息屏 30 秒后秒亮屏：不重置难度
@@ -44,11 +49,12 @@ class EscalationManagerTest {
     }
 
     @Test
-    fun `reopen delay is respected`() {
+    fun `tight reopen delay is respected`() {
         val mgr = EscalationManager()
         assertTrue(mgr.canShowPopup(1_000L))
+        // 第 1 次关闭后升到 Lv.2，间隔 3 秒
         mgr.onPopupDismissed(1_000L)
-        assertFalse(mgr.canShowPopup(5_000L))
-        assertTrue(mgr.canShowPopup(13_000L))
+        assertFalse(mgr.canShowPopup(3_500L))
+        assertTrue(mgr.canShowPopup(4_100L))
     }
 }

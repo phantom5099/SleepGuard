@@ -295,7 +295,7 @@ class GuardForegroundService : Service() {
                     currentPkg = foregroundPkg,
                     isTargetActive = isTargetActive
                 )
-                delay(1_500L)
+                delay(800L)
             }
         }
     }
